@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractFromHtml, extractFromText, isPlausibleCode, detectDiscount, detectExpiry, htmlToText } from '../lib/extract.js';
-import { normalizeSite } from '../lib/site.js';
-import { parseDuckDuckGoHtml } from '../lib/search.js';
-import { isPrivateAddress } from '../lib/net.js';
+import { extractFromHtml, extractFromText, isPlausibleCode, detectDiscount, detectExpiry, htmlToText } from '../public/lib/extract.js';
+import { normalizeSite } from '../public/lib/site.js';
+import { parseDuckDuckGoHtml } from '../src/search.js';
+import { isPrivateAddress } from '../src/net.js';
 
 const codes = (list) => [...new Set(list.map((c) => c.code))];
 
@@ -87,4 +87,25 @@ test('privát címek felismerése (SSRF-védelem)', () => {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
   for (const ip of ['8.8.8.8', '172.32.0.1', '2606:4700::1111']) assert.equal(isPrivateAddress(ip), false, ip);
+});
+
+test('ékezetes szó belsejéből nem vág ki kódot', () => {
+  const found = codes(extractFromText('Az ŐSZ20 kóddal és a KÓD: ÁRNYÉK10 ajánlattal, kuponkód: TÉL5'));
+  for (const bad of ['SZ20', 'RNY', 'T', 'L5']) assert.ok(!found.includes(bad), found.join());
+});
+
+test('attribútumos kód környezete: a kód a helyén, a legközelebbi kedvezmény', () => {
+  const html =
+    '<p>20% kedvezmény</p><button data-code="ELSO20">Mutasd</button><p>' + 'x '.repeat(80) + '</p>' +
+    '<p>500 Ft kedvezmény</p><button data-code="MASIK500">Mutasd</button>';
+  const { candidates } = extractFromHtml(html);
+  const masik = candidates.find((c) => c.code === 'MASIK500');
+  assert.match(masik.context, /500 Ft kedvezmény MASIK500 Mutasd/);
+  assert.equal(detectDiscount(masik.context, masik.context.indexOf('MASIK500')), '-500 Ft');
+});
+
+test('kódba ágyazott szám nem kedvezmény', () => {
+  assert.equal(detectDiscount('PELDA500 500 Ft'), '-500 Ft');
+  assert.equal(detectDiscount('SAVE10% nélkül'), null);
+  assert.equal(detectDiscount('ABC25 €'), null);
 });

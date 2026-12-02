@@ -1,7 +1,7 @@
 // A teljes folyamat hálózat nélkül: álkereső + álletöltő.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findCodes } from '../lib/engine.js';
+import { findCodes } from '../src/engine.js';
 
 const PAGES = {
   'https://www.pelda.hu/': `<html><title>Pelda</title><body>
@@ -14,7 +14,7 @@ const PAGES = {
   'https://idegen.hu/x': `<html><body>Kuponkód: IDEGEN50 egy teljesen más bolthoz.</body></html>`,
 };
 
-const fakeFetch = async (url) => {
+const fakeFetch = async ({ url }) => {
   if (PAGES[url] != null) return { url, status: 200, body: PAGES[url] };
   return { url, status: 404, body: '' };
 };
@@ -69,7 +69,7 @@ test('szomszédos kódok kedvezménye és lejárata nem keveredik', async () => 
     providers: [],
     includeSearch: false,
     includeAggregators: false,
-    fetchPage: async (url) => ({ url, status: url === 'https://www.pelda.hu/' ? 200 : 404, body }),
+    fetchPage: async ({ url }) => ({ url, status: url === 'https://www.pelda.hu/' ? 200 : 404, body }),
   });
   const by = Object.fromEntries(out.results.map((r) => [r.code, r]));
   assert.equal(by.ELSO10.discount, '-10%');

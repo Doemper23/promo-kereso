@@ -82,20 +82,27 @@ export function isPlausibleCode(code, { evidence, brand } = {}) {
   return true;
 }
 
-export function detectDiscount(text) {
+const DISCOUNT_PATTERNS = [
+  [/(?:-|–|−)?\s?(?<![A-Za-z0-9])(\d{1,2})\s?%/g, (m) => `-${m[1]}%`],
+  [/(?<![A-Za-z0-9.,])(\d{1,3}(?:[ .]\d{3})+|\d{3,6})\s?(?:Ft|HUF)\b/gi, (m) => `-${m[1].replace(/\./g, ' ')} Ft`],
+  [/(?:€|EUR)\s?(\d+(?:[.,]\d+)?)|(?<![A-Za-z0-9.,])(\d+(?:[.,]\d+)?)\s?(?:€|EUR)(?![A-Za-z])/g, (m) => `-${m[1] ?? m[2]} €`],
+  [/\$\s?(\d+(?:\.\d+)?)/g, (m) => `-$${m[1]}`],
+  [/ingyenes\s+(?:szállítás|kiszállítás)|free\s+shipping|gratis\s*versand|kostenlose?r?\s+versand/gi, () => 'ingyenes szállítás'],
+];
+
+/** Kedvezmény a szövegben; ha pos adott, az ahhoz legközelebbi előfordulás. */
+export function detectDiscount(text, pos = null) {
   const t = text || '';
-  let m = /(?:-|–|−)?\s?(\d{1,2})\s?%/.exec(t);
-  if (m) return `-${m[1]}%`;
-  m = /(\d{1,3}(?:[ .]\d{3})+|\d{3,6})\s?(?:Ft|HUF)\b/i.exec(t);
-  if (m) return `-${m[1].replace(/\./g, ' ')} Ft`;
-  m = /(?:€|EUR)\s?(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s?(?:€|EUR)(?![A-Za-z])/.exec(t);
-  if (m) return `-${m[1] ?? m[2]} €`;
-  m = /\$\s?(\d+(?:\.\d+)?)/.exec(t);
-  if (m) return `-$${m[1]}`;
-  if (/ingyenes\s+(?:szállítás|kiszállítás)|free\s+shipping|gratis\s*versand|kostenlose?r?\s+versand/i.test(t)) {
-    return 'ingyenes szállítás';
+  let best = null;
+  for (const [re, fmt] of DISCOUNT_PATTERNS) {
+    for (const m of t.matchAll(re)) {
+      const d = pos == null ? 0 : Math.abs(m.index + m[0].length / 2 - pos);
+      if (!best || d < best.d) best = { d, value: fmt(m) };
+      if (pos == null) break;
+    }
+    if (pos == null && best) return best.value;
   }
-  return null;
+  return best?.value ?? null;
 }
 
 export function detectExpiry(text) {
@@ -136,20 +143,20 @@ export function extractFromText(text, { brand } = {}) {
 
   // 1) "kód: ABC123", "use code ABC123", "kuponkód „NYAR20”"
   const after = new RegExp(
-    `(?:^|[^\\p{L}])(?:${KW_RE})(?:[\\s:：=\\-–—(]|\\b(?:is|a|az|be|here|ist|lautet)\\b)*[${QUOTE}]?([A-Za-z0-9][A-Za-z0-9_-]{2,24})`,
+    `(?:^|[^\\p{L}])(?:${KW_RE})(?:[\\s:：=\\-–—(]|\\b(?:is|a|az|be|here|ist|lautet)\\b)*[${QUOTE}]?([A-Za-z0-9][A-Za-z0-9_-]{2,24})(?![\\p{L}])`,
     'giu',
   );
   for (const m of text.matchAll(after)) push(m[1], 'keyword', m.index + m[0].length - m[1].length);
 
   // 2) "a NYAR20 kóddal", "WELCOME10 kuponkóddal", "SAVE10 code"
   const before = new RegExp(
-    `[${QUOTE}]?\\b([A-Z0-9][A-Z0-9_-]{3,24})[${QUOTE}]?\\s+(?:kóddal|kuponkóddal|kedvezménykóddal|kódot|kuponkódot|kód|code|kuponnal)(?![\\p{L}])`,
+    `[${QUOTE}]?(?<![\\p{L}\\d_-])([A-Z0-9][A-Z0-9_-]{3,24})[${QUOTE}]?\\s+(?:kóddal|kuponkóddal|kedvezménykóddal|kódot|kuponkódot|kód|code|kuponnal)(?![\\p{L}])`,
     'gu',
   );
   for (const m of text.matchAll(before)) push(m[1], 'keyword', m.index);
 
   // 3) Nagybetűs, számot tartalmazó tokenek kulcsszó közelében.
-  const token = /\b(?=[A-Z0-9_-]*\d)(?=[A-Z0-9_-]*[A-Z])[A-Z0-9][A-Z0-9_-]{3,19}\b/g;
+  const token = /(?<![\p{L}\d_-])(?=[A-Z0-9_-]*\d)(?=[A-Z0-9_-]*[A-Z])[A-Z0-9][A-Z0-9_-]{3,19}(?![\p{L}\d_-])/gu;
   const kwNear = new RegExp(`(?:${KW_RE}|%)`, 'iu');
   for (const m of text.matchAll(token)) {
     const win = text.slice(Math.max(0, m.index - 90), m.index + m[0].length + 90);
@@ -163,9 +170,14 @@ export function extractFromHtml(html, { brand } = {}) {
   const out = [];
   const src = String(html);
   let text = null;
-  const ctxFromHtml = (idx) => {
-    const snippet = htmlToText(src.slice(Math.max(0, idx - 600), idx + 600));
-    return snippet.length > 260 ? `…${snippet.slice(snippet.length / 2 - 130, snippet.length / 2 + 130)}…` : snippet;
+  // A kód köré a látható szöveget tesszük, a kódot pedig a pontos helyére (az attribútum helyére).
+  const ctxFromHtml = (start, end, code) => {
+    // A félbevágott címkéket levágjuk, hogy ne kerüljön HTML-töredék a szövegbe.
+    const pre = htmlToText(src.slice(Math.max(0, start - 800), start).replace(/^[^<]*>/, '').replace(/<[^>]*$/, ''));
+    const post = htmlToText(src.slice(end, end + 800).replace(/^[^<]*>/, '').replace(/<[^>]*$/, ''));
+    const a = pre.length > 130 ? `…${pre.slice(-130)}` : pre;
+    const b = post.length > 130 ? `${post.slice(0, 130)}…` : post;
+    return `${a} ${code} ${b}`.trim();
   };
 
   const attr =
@@ -173,7 +185,7 @@ export function extractFromHtml(html, { brand } = {}) {
   for (const m of src.matchAll(attr)) {
     const code = cleanToken(decodeEntities(m[1]).trim());
     if (isPlausibleCode(code, { evidence: 'attribute', brand })) {
-      out.push({ code, evidence: 'attribute', context: ctxFromHtml(m.index) });
+      out.push({ code, evidence: 'attribute', context: ctxFromHtml(m.index, m.index + m[0].length, code) });
     }
   }
 
@@ -185,7 +197,7 @@ export function extractFromHtml(html, { brand } = {}) {
     if (!/\d/.test(code) && code !== code.toUpperCase()) continue;
     if (/^[A-Z]{2,3}$/.test(code)) continue;
     if (isPlausibleCode(code, { evidence: 'json', brand })) {
-      out.push({ code, evidence: 'json', context: ctxFromHtml(m.index) });
+      out.push({ code, evidence: 'json', context: ctxFromHtml(m.index, m.index + m[0].length, code) });
     }
   }
 

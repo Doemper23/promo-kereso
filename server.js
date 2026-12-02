@@ -1,97 +1,59 @@
-// Nulla függőségű HTTP-szerver: statikus frontend + /api/search végpont.
+// Helyi / saját szerveres futtatás, külső függőség nélkül.
+// Statikus fájlok a public/ mappából, az /api/* kéréseket a közös kezelő (src/api.js) kapja,
+// ugyanúgy, mint a Cloudflare Pages Function.
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { lookup } from 'node:dns/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findCodes } from './lib/engine.js';
-import { SiteError, normalizeSite } from './lib/site.js';
+import { handleApi } from './src/api.js';
+import { setHostResolver } from './src/net.js';
+
+// Node-ban a DNS-feloldással ellenőrizzük, hogy a cél nem belső cím-e (SSRF-védelem).
+setHostResolver(async (host) => (await lookup(host, { all: true })).map((a) => a.address));
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC = fileURLToPath(new URL('./public/', import.meta.url));
-const CACHE_MS = Number(process.env.CACHE_MINUTES ?? 30) * 60_000;
-const RATE_PER_MIN = Number(process.env.RATE_PER_MIN) || 10;
-
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
-
-const cache = new Map(); // domain|opciók -> { at, data }
-const inflight = new Map();
-const hitsByIp = new Map();
-
-function rateLimited(ip) {
-  const now = Date.now();
-  const list = (hitsByIp.get(ip) ?? []).filter((t) => now - t < 60_000);
-  list.push(now);
-  hitsByIp.set(ip, list);
-  return list.length > RATE_PER_MIN;
-}
-
-function send(res, status, body, headers = {}) {
-  const isJson = typeof body !== 'string' && !Buffer.isBuffer(body);
-  res.writeHead(status, {
-    'content-type': isJson ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
-    'x-content-type-options': 'nosniff',
-    ...headers,
-  });
-  res.end(isJson ? JSON.stringify(body) : body);
-}
-
-async function handleSearch(req, res, url) {
-  const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
-  const opts = {
-    includeSite: url.searchParams.get('site_pages') !== '0',
-    includeAggregators: url.searchParams.get('aggregators') !== '0',
-    includeSearch: url.searchParams.get('web') !== '0',
-  };
-
-  let site;
-  try {
-    site = normalizeSite(url.searchParams.get('site'));
-  } catch (e) {
-    return send(res, 400, { error: e.message });
-  }
-
-  const key = `${site.domain}|${opts.includeSite}|${opts.includeAggregators}|${opts.includeSearch}`;
-  const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < CACHE_MS && url.searchParams.get('fresh') !== '1') {
-    return send(res, 200, { ...cached.data, cached: true, cachedAt: new Date(cached.at).toISOString() });
-  }
-  if (rateLimited(ip)) return send(res, 429, { error: 'Túl sok keresés. Várj egy percet.' });
-
-  try {
-    let p = inflight.get(key);
-    if (!p) {
-      p = findCodes(site.domain, opts).finally(() => inflight.delete(key));
-      inflight.set(key, p);
-    }
-    const data = await p;
-    cache.set(key, { at: Date.now(), data });
-    send(res, 200, { ...data, cached: false });
-  } catch (e) {
-    if (e instanceof SiteError) return send(res, 400, { error: e.message });
-    console.error(e);
-    send(res, 500, { error: 'Belső hiba a keresés közben.' });
-  }
-}
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
 
 async function serveStatic(res, pathname) {
   const rel = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
   const file = join(PUBLIC, rel === '/' || rel === '\\' ? 'index.html' : rel);
-  if (!file.startsWith(PUBLIC)) return send(res, 403, 'Tiltott');
+  if (!file.startsWith(PUBLIC)) {
+    res.writeHead(403).end('Tiltott');
+    return;
+  }
   try {
     const body = await readFile(file);
-    send(res, 200, body, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
   } catch {
-    send(res, 404, 'Nem található');
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Nem található');
   }
 }
 
-export const server = createServer((req, res) => {
-  const url = new URL(req.url, 'http://localhost');
-  if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Csak GET');
-  if (url.pathname === '/api/search') return handleSearch(req, res, url);
-  if (url.pathname === '/api/health') return send(res, 200, { ok: true });
-  return serveStatic(res, url.pathname);
+export const server = createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
+
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
+  if (!headers.has('x-forwarded-for')) headers.set('x-forwarded-for', req.socket.remoteAddress ?? '');
+  const response = await handleApi(new Request(url, { method: req.method, headers }), process.env);
+
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  if (!response.body) return res.end();
+  try {
+    for await (const chunk of response.body) res.write(chunk);
+  } catch {
+    // a kliens bontotta a kapcsolatot, vagy a forrás megszakadt
+  }
+  res.end();
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

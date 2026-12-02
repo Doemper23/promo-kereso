@@ -3,7 +3,7 @@
 //  - DuckDuckGo HTML: kulcs nélkül megy, de botvédelem miatt bármikor üres eredményt adhat.
 
 import { fetchText } from './net.js';
-import { decodeEntities } from './extract.js';
+import { decodeEntities } from '../public/lib/extract.js';
 
 export async function braveSearch(query, { apiKey, count = 10, signal } = {}) {
   const url = new URL('https://api.search.brave.com/res/v1/web/search');
@@ -51,7 +51,7 @@ function stripTags(s) {
 }
 
 /** A környezeti változók alapján választ szolgáltatót. */
-export function defaultProviders(env = process.env) {
+export function defaultProviders(env = {}) {
   const providers = [];
   if (env.BRAVE_API_KEY) {
     providers.push({ name: 'brave', search: (q, o) => braveSearch(q, { ...o, apiKey: env.BRAVE_API_KEY }) });

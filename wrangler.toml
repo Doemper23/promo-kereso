@@ -1,0 +1,4 @@
+# Cloudflare Pages: statikus fájlok a public/ mappából, az /api/* a functions/ mappából.
+name = "promo-kereso"
+pages_build_output_dir = "public"
+compatibility_date = "2026-11-01"

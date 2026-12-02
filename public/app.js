@@ -1,3 +1,6 @@
+import { runPlan } from './lib/engine.js';
+import { decodeBody } from './lib/decode.js';
+
 const $ = (s) => document.querySelector(s);
 const form = $('#form');
 const input = $('#site');
@@ -118,50 +121,92 @@ function renderSources(sources) {
   );
 }
 
+let current = null; // a futó keresés AbortControllere
+
+async function fetchPage(t, { signal }) {
+  const qs = new URLSearchParams({ url: t.url, exp: t.exp, sig: t.sig });
+  const r = await fetch(`/api/fetch?${qs}`, { signal });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw new Error(j.error || `HTTP ${r.status}`);
+  }
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  return {
+    url: r.headers.get('x-final-url') || t.url,
+    status: Number(r.headers.get('x-upstream-status')) || 200,
+    body: decodeBody(bytes, r.headers.get('x-upstream-type')),
+  };
+}
+
+function renderResults(results, finished) {
+  resultsEl.replaceChildren(
+    ...(results.length
+      ? results.map(renderResult)
+      : finished
+        ? [el('p', { class: 'empty' }, 'Nem találtam kódot. Próbáld később, vagy kapcsold be a webes keresést API-kulccsal.')]
+        : []),
+  );
+}
+
 form.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const site = input.value.trim();
   if (!site) return;
 
+  current?.abort();
+  const ctrl = (current = new AbortController());
   const params = new URLSearchParams({ site });
   if (!$('#opt-site').checked) params.set('site_pages', '0');
   if (!$('#opt-agg').checked) params.set('aggregators', '0');
   if (!$('#opt-web').checked) params.set('web', '0');
   if ($('#opt-fresh').checked) params.set('fresh', '1');
 
+  const started = performance.now();
   btn.disabled = true;
   statusEl.hidden = false;
-  statusEl.textContent = 'Keresés folyamatban… (akár 20 másodperc is lehet)';
+  statusEl.textContent = 'Keresés a weben…';
   warnEl.hidden = true;
   resultsEl.replaceChildren();
   sourcesEl.hidden = true;
 
   try {
-    const res = await fetch(`/api/search?${params}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const res = await fetch(`/api/plan?${params}`, { signal: ctrl.signal });
+    const plan = await res.json();
+    if (!res.ok) throw new Error(plan.error || `HTTP ${res.status}`);
+    saveRecent(plan.site.domain);
 
-    saveRecent(data.site.domain);
-    const ok = data.sources.filter((s) => s.ok).length;
-    statusEl.textContent =
-      `${data.site.domain}: ${data.results.length} kódjelölt, ${ok}/${data.sources.length} forrásból, ` +
-      `${(data.tookMs / 1000).toFixed(1)} mp${data.cached ? ' (gyorsítótárból)' : ''}.`;
-
-    if (data.warnings.length) {
+    if (plan.warnings.length) {
       warnEl.hidden = false;
-      warnEl.replaceChildren(...data.warnings.map((w) => el('p', {}, w)));
+      warnEl.replaceChildren(...plan.warnings.map((w) => el('p', {}, w)));
     }
 
-    resultsEl.replaceChildren(
-      ...(data.results.length
-        ? data.results.map(renderResult)
-        : [el('p', { class: 'empty' }, 'Nem találtam kódot. Próbáld később, vagy kapcsold be a webes keresést API-kulccsal.')]),
-    );
-    renderSources(data.sources);
+    let pending = null;
+    const { results, sources } = await runPlan(plan, {
+      fetchPage,
+      signal: ctrl.signal,
+      concurrency: 5,
+      deadlineMs: 30000,
+      onProgress: (p) => {
+        statusEl.textContent = `Oldalak átnézése: ${p.done}/${p.total} · eddig ${p.results.length} kódjelölt`;
+        pending = p.results;
+        requestAnimationFrame(() => {
+          if (pending && current === ctrl) renderResults(pending, false);
+          pending = null;
+        });
+      },
+    });
+    if (current !== ctrl) return;
+
+    const ok = sources.filter((s) => s.ok).length;
+    statusEl.textContent =
+      `${plan.site.domain}: ${results.length} kódjelölt, ${ok}/${sources.length} forrásból, ` +
+      `${((performance.now() - started) / 1000).toFixed(1)} mp${plan.cached ? ' (keresési találatok gyorsítótárból)' : ''}.`;
+    renderResults(results, true);
+    renderSources(sources);
   } catch (e) {
-    statusEl.textContent = `Hiba: ${e.message}`;
+    if (current === ctrl) statusEl.textContent = `Hiba: ${e.message}`;
   } finally {
-    btn.disabled = false;
+    if (current === ctrl) btn.disabled = false;
   }
 });
 
