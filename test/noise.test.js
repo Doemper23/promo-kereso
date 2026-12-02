@@ -80,3 +80,26 @@ test('"első rendelésre" típusú mondatból a valódi kód nem esik ki', () =>
   assert.equal(extractFromText('Rendelési kód: RK123456').length, 0);
   assert.equal(extractFromText('Rendelésed kódja: RK123456 – kuponkódot a kosárban adhatsz meg').length, 0);
 });
+
+test('Tavily: kérés formátuma és válasz feldolgozása', async () => {
+  const realFetch = globalThis.fetch;
+  let sent;
+  globalThis.fetch = async (url, init) => {
+    sent = { url, init };
+    return new Response(
+      JSON.stringify({ results: [{ title: 'Bolt kuponok', url: 'https://kupon.hu/bolt', content: 'Kuponkód: BOLT10 – 10% kedvezmény' }] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+  try {
+    const providers = defaultProviders({ TAVILY_API_KEY: 'tvly-x' });
+    assert.deepEqual(providers.map((p) => p.name), ['tavily']);
+    const r = await providers[0].search('bolt.hu kuponkód', {});
+    assert.equal(sent.url, 'https://api.tavily.com/search');
+    assert.equal(sent.init.headers.authorization, 'Bearer tvly-x');
+    assert.deepEqual(JSON.parse(sent.init.body), { query: 'bolt.hu kuponkód', search_depth: 'basic', max_results: 10 });
+    assert.deepEqual(r, [{ url: 'https://kupon.hu/bolt', title: 'Bolt kuponok', snippet: 'Kuponkód: BOLT10 – 10% kedvezmény' }]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

@@ -1,5 +1,6 @@
 // Webkereső-szolgáltatók. Mindegyik { url, title, snippet } listát ad vissza.
-//  - Brave Search API: stabil, kulcs kell (BRAVE_API_KEY).
+//  - Tavily (TAVILY_API_KEY), Serper / Google (SERPER_API_KEY), Brave (BRAVE_API_KEY): kulcsos, stabil.
+//    Ha több kulcs is be van állítva, mindegyik fut, és a találatok összeadódnak.
 //  - DuckDuckGo HTML: kulcs nélkül megy, de botvédelem miatt bármikor üres eredményt adhat.
 
 import { fetchText } from './net.js';
@@ -19,6 +20,23 @@ export async function braveSearch(query, { apiKey, count = 10, signal } = {}) {
     url: r.url,
     title: stripTags(r.title ?? ''),
     snippet: stripTags([r.description, ...(r.extra_snippets ?? [])].filter(Boolean).join(' … ')),
+  }));
+}
+
+// Tavily: a találatokhoz az oldal szövegéből vett hosszabb részletet ad (content), abban gyakran ott a kód.
+export async function tavilySearch(query, { apiKey, signal } = {}) {
+  const res = await fetch('https://api.tavily.com/search', {
+    method: 'POST',
+    signal,
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ query, search_depth: 'basic', max_results: 10 }),
+  });
+  if (res.status !== 200) throw new Error(`Tavily HTTP ${res.status}`);
+  const data = await res.json();
+  return (data.results ?? []).map((r) => ({
+    url: r.url,
+    title: stripTags(r.title ?? ''),
+    snippet: stripTags(String(r.content ?? '').slice(0, 2000)),
   }));
 }
 
@@ -69,6 +87,9 @@ function stripTags(s) {
 /** A környezeti változók alapján választ szolgáltatót. */
 export function defaultProviders(env = {}) {
   const providers = [];
+  if (env.TAVILY_API_KEY) {
+    providers.push({ name: 'tavily', search: (q, o) => tavilySearch(q, { ...o, apiKey: env.TAVILY_API_KEY }) });
+  }
   if (env.SERPER_API_KEY) {
     providers.push({ name: 'serper', search: (q, o) => serperSearch(q, { ...o, apiKey: env.SERPER_API_KEY }) });
   }

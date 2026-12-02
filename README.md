@@ -37,7 +37,8 @@ A Node-szerver (`server.js`) és a Cloudflare Function (`functions/api/[[path]].
 1. **Az oldal saját aloldalai**: `/`, `/akciok`, `/kuponok`, `/promo`, `/sale`, `/deals` (bannerek, kódok).
 2. **Webes keresés** négy lekérdezéssel (`<domain> kuponkód`, `<márka> kedvezménykód <év>`, `<márka> kupon kód`,
    `<domain> promo code`), magyar találatokkal. A találati kivonatokat és a talált oldalakat is feldolgozza.
-   Szolgáltató: Serper (Google), Brave vagy kulcs nélkül DuckDuckGo, ebben a sorrendben, ami be van állítva.
+   Szolgáltató: Tavily, Serper (Google) és Brave közül az, amelyiknek a kulcsa be van állítva (több is futhat egyszerre).
+   Kulcs nélkül DuckDuckGo.
 
 A kinyerés jelei, erősség szerint csökkenő sorrendben:
 
@@ -68,7 +69,8 @@ Cloudflare-en a Pages-projekt beállításai között (Settings → Variables an
 | változó | jelentés |
 |---|---|
 | `SIGNING_SECRET` | **Élesben kötelező** (titok). Ezzel készül a `/api/fetch` aláírása. Helyben véletlen kulcs készül helyette. |
-| `SERPER_API_KEY` | Serper.dev API-kulcs (titok), Google-találatok. **Erősen ajánlott**, lásd lent. |
+| `TAVILY_API_KEY` | Tavily API-kulcs (titok). **Ajánlott**: havi 1 000 ingyenes kredit, kártya nélkül, lásd lent. |
+| `SERPER_API_KEY` | Serper.dev API-kulcs (titok), Google-találatok. |
 | `BRAVE_API_KEY` | Brave Search API-kulcs (titok), a Serper alternatívája. |
 | `DISABLE_DUCKDUCKGO` | `1` esetén kikapcsolja a kulcs nélküli DuckDuckGo-keresést (kulcsos kereső mellett eleve ki van kapcsolva) |
 | `MAX_PAGES` | legfeljebb ennyi külső oldal keresésenként (alapérték: 18) |
@@ -79,11 +81,13 @@ Cloudflare-en a Pages-projekt beállításai között (Settings → Variables an
 ### Miért kell API-kulcs?
 
 Kulcs nélkül a webes keresés a DuckDuckGo HTML-felületét olvassa. Ezt automatizált forgalomnál (főleg Cloudflare-ről)
-gyakran blokkolják. Ilyenkor csak a bolt saját oldalai maradnak, és ezt a felület figyelmeztetésben jelzi. A Serper
-(Google-találatok, `gl=hu`) a magyar kuponoldalakat is jól lefedi. Egy keresés 4 lekérdezés.
+gyakran blokkolják. Ilyenkor csak a bolt saját oldalai maradnak, és ezt a felület figyelmeztetésben jelzi.
+Egy keresés 4 lekérdezés. A Tavily ingyenes kerete (1 000 kredit/hó) kb. 250 keresésre elég, és a találatokhoz az
+oldal szövegéből vett részletet is ad.
 
 Kulcs beállítása Cloudflare-en: Workers & Pages → `promo-kereso` → Settings → Variables and Secrets → Add →
-Type: *Secret*, név: `SERPER_API_KEY`. Ezután új élesítés kell: push, vagy Deployments → Retry deployment.
+Type: *Secret*, név: `TAVILY_API_KEY` (vagy `SERPER_API_KEY` / `BRAVE_API_KEY`) → **Save**. Ezután új élesítés kell:
+push, vagy Deployments → Retry deployment.
 
 ## Biztonság
 
@@ -116,7 +120,7 @@ public/              frontend (statikus, Cloudflare Pages kimeneti mappa)
 src/                 szerveroldal (Node és Cloudflare Workers is)
   api.js             /api/plan, /api/fetch, aláírás, gyorsítótár, rate limit
   plan.js            webes keresés, az átnézendő oldalak listája
-  search.js          Serper, Brave és DuckDuckGo kereső
+  search.js          Tavily, Serper, Brave és DuckDuckGo kereső
   net.js             biztonságos letöltés (SSRF, átirányítás, korlátok)
   engine.js          teljes keresés egy hívásban (tesztekhez)
 functions/api/       Cloudflare Pages Function → src/api.js
