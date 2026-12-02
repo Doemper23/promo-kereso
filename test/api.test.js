@@ -30,7 +30,7 @@ async function signed(url) {
 }
 
 test('plan: aláírt célok, hibás bemenet', async () => {
-  const r = await get('/api/plan?site=www.pelda.hu&web=0&aggregators=0');
+  const r = await get('/api/plan?site=www.pelda.hu&web=0');
   assert.equal(r.status, 200);
   const plan = await r.json();
   assert.equal(plan.site.domain, 'pelda.hu');
@@ -39,7 +39,7 @@ test('plan: aláírt célok, hibás bemenet', async () => {
 });
 
 test('fetch: aláírás nélkül / hamisítva / lejárva 403', async () => {
-  const plan = await (await get('/api/plan?site=www.pelda.hu&web=0&aggregators=0')).json();
+  const plan = await (await get('/api/plan?site=www.pelda.hu&web=0')).json();
   const t = plan.targets[0];
   assert.equal((await get(`/api/fetch?url=${encodeURIComponent(t.url)}`)).status, 403);
   const forged = new URLSearchParams({ url: 'https://masik.hu/', exp: t.exp, sig: t.sig });

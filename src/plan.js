@@ -8,19 +8,13 @@ import { mentions } from '../public/lib/engine.js';
 // Az oldal saját aloldalai, ahol akciós kód szokott lenni.
 export const SITE_PATHS = ['/', '/akciok', '/kuponok', '/promo', '/sale', '/deals'];
 
-// Kuponoldalak, amelyek URL-je a domainből képezhető. Sok közülük botvédelmet használ,
-// ezért ezek hibái várhatók, és nem állítják le a keresést.
-const AGGREGATORS = [
-  (d) => `https://couponfollow.com/site/${d}`,
-  (d) => `https://www.retailmenot.com/view/${d}`,
-  (d) => `https://www.dealspotr.com/promo-codes/${d}`,
-];
-
+// A külföldi kuponoldal-sablonokat (RetailMeNot, CouponFollow…) kivettük: botvédelem miatt
+// többnyire hibát adtak, magyar boltokra pedig ritkán van kódjuk. A kuponoldalakat a kereső hozza.
 const QUERIES = [
   (s) => `${s.domain} kuponkód`,
   (s) => `${s.brand} kedvezménykód ${new Date().getFullYear()}`,
+  (s) => `${s.brand} kupon kód`,
   (s) => `${s.domain} promo code`,
-  (s) => `${s.domain} coupon code`,
 ];
 
 // Olyan oldalak, ahonnan HTML-letöltéssel nem jön kód (videó, közösségi média).
@@ -32,7 +26,6 @@ export async function buildPlan(input, opts = {}) {
   const {
     providers = [],
     includeSite = true,
-    includeAggregators = true,
     includeSearch = true,
     maxPages = 18,
     searchTimeoutMs = 7000,
@@ -43,7 +36,6 @@ export async function buildPlan(input, opts = {}) {
   const warnings = [];
 
   if (includeSite) for (const p of SITE_PATHS) candidates.push({ url: site.origin + p, kind: 'site' });
-  if (includeAggregators) for (const tpl of AGGREGATORS) candidates.push({ url: tpl(site.domain), kind: 'aggregator' });
 
   if (includeSearch) {
     if (!providers.length) warnings.push('Nincs bekapcsolt webkereső.');

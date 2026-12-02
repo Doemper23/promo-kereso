@@ -9,6 +9,13 @@ const KEYWORDS = [
   'promo code', 'promocode', 'coupon code', 'discount code', 'voucher code', 'voucher', 'coupon', 'code',
   'use code', 'enter code', 'gutschein', 'gutscheincode', 'rabattcode',
 ];
+// A közelségi szabályhoz csak egyértelmű kuponszavak (a puszta "kód" / "code" túl általános).
+const COUPON_KW_RE = [
+  'kuponkód', 'kuponkóddal', 'kuponkódot', 'kedvezménykód', 'kedvezménykóddal', 'kedvezménykódot',
+  'promóciós kód', 'promókód', 'promokód', 'kupon', 'kuponnal', 'promo code', 'promocode', 'coupon code',
+  'discount code', 'voucher', 'coupon', 'use code', 'enter code', 'gutschein', 'gutscheincode', 'rabattcode',
+].map((k) => k.replace(/ /g, '\\s+')).join('|');
+
 const KW_RE = KEYWORDS.sort((a, b) => b.length - a.length)
   .map((k) => k.replace(/ /g, '\\s+'))
   .join('|');
@@ -26,6 +33,17 @@ const STOPWORDS = new Set(
 );
 
 const QUOTE = `"'„“”«»‚‘’\``;
+
+// Ha a "kód" / "code" előtt ilyen szó áll, az nem kuponkód (termékkód, rendelésszám, irányítószám…).
+const NOT_COUPON_BEFORE =
+  /(?:termék|cikk|gyártói|modell|azonosító|rendelés|nyomkövetési|csomag|irányító|posta|hiba|szín|ean|qr|vonal|biztonsági|ellenőrző|megerősítő|aktiváló|forrás|product|item|article|model|order|tracking|zip|postal|post|error|status|source|country|currency|language|color|colour|bar|security|verification|confirmation|activation|access|promo-?video|embed|html|css|java|python)(?:i|ed|em|eid|ünk|é|e|s|ja|je)?[\s-]*$/iu;
+
+// "<valami> kód:" / "<valami> code:" közvetlenül a token előtt.
+const LABEL_BEFORE = /(?:kód|kódja|kódod|code|szám|száma|number|nr\.?|no\.?)\s*[:：#]?\s*$/iu;
+
+// Típus- és modellnév-jellegű tokenek (RTX4070, S24, A55, ROG-X13, 4K, 5G...).
+const MODEL_LIKE =
+  /^(?:RTX|GTX|RX|GT|SM|DDR\d?|LPDDR\d?|PCIE|USB|HDMI|IP|HD|UHD|QLED|OLED|MK|GEN|V|WI-?FI)\d|^[A-Z]{1,2}\d{1,3}$|^\d{1,3}[A-Z]{1,2}$/;
 
 export function htmlToText(html) {
   return decodeEntities(
@@ -77,6 +95,8 @@ export function isPlausibleCode(code, { evidence, brand } = {}) {
   if (code.length >= 16 && /^[a-f0-9-]+$/i.test(code) && hasDigit) return false;
   // Kis- vagy vegyes betűs, szám nélküli token gyenge jelnél valószínűleg sima szó.
   if (!strong && !isUpper && !hasDigit) return false;
+  // Modell- és típusnevek gyenge jelnél nem kódok.
+  if (evidence === 'nearby' && MODEL_LIKE.test(up)) return false;
   // CamelCase azonosítók (pl. "addToCart") gyenge jelnél nem kódok.
   if (!strong && /[a-z][A-Z]/.test(code) && !hasDigit) return false;
   return true;
@@ -146,7 +166,11 @@ export function extractFromText(text, { brand } = {}) {
     `(?:^|[^\\p{L}])(?:${KW_RE})(?:[\\s:：=\\-–—(]|\\b(?:is|a|az|be|here|ist|lautet)\\b)*[${QUOTE}]?([A-Za-z0-9][A-Za-z0-9_-]{2,24})(?![\\p{L}])`,
     'giu',
   );
-  for (const m of text.matchAll(after)) push(m[1], 'keyword', m.index + m[0].length - m[1].length);
+  for (const m of text.matchAll(after)) {
+    const lead = text.slice(Math.max(0, m.index - 25), m.index + 1);
+    if (NOT_COUPON_BEFORE.test(lead)) continue;
+    push(m[1], 'keyword', m.index + m[0].length - m[1].length);
+  }
 
   // 2) "a NYAR20 kóddal", "WELCOME10 kuponkóddal", "SAVE10 code"
   const before = new RegExp(
@@ -157,9 +181,13 @@ export function extractFromText(text, { brand } = {}) {
 
   // 3) Nagybetűs, számot tartalmazó tokenek kulcsszó közelében.
   const token = /(?<![\p{L}\d_-])(?=[A-Z0-9_-]*\d)(?=[A-Z0-9_-]*[A-Z])[A-Z0-9][A-Z0-9_-]{3,19}(?![\p{L}\d_-])/gu;
-  const kwNear = new RegExp(`(?:${KW_RE}|%)`, 'iu');
+  const kwNear = new RegExp(`(?:^|[^\\p{L}])(?:${COUPON_KW_RE})(?![\\p{L}])`, 'iu');
   for (const m of text.matchAll(token)) {
-    const win = text.slice(Math.max(0, m.index - 90), m.index + m[0].length + 90);
+    if (MODEL_LIKE.test(m[0])) continue;
+    // "Product code: X", "Rendelésed kódja: X" – nem kupon, akkor sem, ha a közelben kuponszó áll.
+    const pre = text.slice(Math.max(0, m.index - 40), m.index);
+    if (LABEL_BEFORE.test(pre) && NOT_COUPON_BEFORE.test(pre.replace(LABEL_BEFORE, ''))) continue;
+    const win = text.slice(Math.max(0, m.index - 70), m.index + m[0].length + 70);
     if (kwNear.test(win)) push(m[0], 'nearby', m.index);
   }
   return out;

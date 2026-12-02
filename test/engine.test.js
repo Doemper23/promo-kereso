@@ -33,7 +33,6 @@ test('összesítés, rangsor, idegen oldal kiszűrése', async () => {
   const out = await findCodes('https://www.pelda.hu', {
     providers: [fakeProvider],
     fetchPage: fakeFetch,
-    includeAggregators: false,
     deadlineMs: 5000,
   });
 
@@ -55,7 +54,6 @@ test('üres kereső esetén figyelmeztet', async () => {
   const out = await findCodes('www.pelda.hu', {
     providers: [{ name: 'duckduckgo', search: async () => { throw new Error('HTTP 403'); } }],
     fetchPage: fakeFetch,
-    includeAggregators: false,
   });
   assert.ok(out.warnings.some((w) => w.includes('duckduckgo') && w.includes('403')));
   assert.equal(out.results[0].code, 'BLACK20');
@@ -68,7 +66,6 @@ test('szomszédos kódok kedvezménye és lejárata nem keveredik', async () => 
   const out = await findCodes('www.pelda.hu', {
     providers: [],
     includeSearch: false,
-    includeAggregators: false,
     fetchPage: async ({ url }) => ({ url, status: url === 'https://www.pelda.hu/' ? 200 : 404, body }),
   });
   const by = Object.fromEntries(out.results.map((r) => [r.code, r]));

@@ -138,14 +138,41 @@ async function fetchPage(t, { signal }) {
   };
 }
 
+let showLow = false; // az alacsony bizonyosságú találatok alapból rejtve
+
 function renderResults(results, finished) {
-  resultsEl.replaceChildren(
-    ...(results.length
-      ? results.map(renderResult)
-      : finished
-        ? [el('p', { class: 'empty' }, 'Nem találtam kódot. Próbáld később, vagy kapcsold be a webes keresést API-kulccsal.')]
-        : []),
-  );
+  const main = results.filter((r) => r.confidence !== 'alacsony');
+  const low = results.filter((r) => r.confidence === 'alacsony');
+  const nodes = main.map(renderResult);
+  if (low.length) {
+    if (showLow) nodes.push(...low.map(renderResult));
+    nodes.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'more',
+          onclick: () => {
+            showLow = !showLow;
+            renderResults(results, finished);
+          },
+        },
+        showLow ? 'Alacsony bizonyosságú találatok elrejtése' : `${low.length} alacsony bizonyosságú találat mutatása`,
+      ),
+    );
+  }
+  if (!main.length && finished) {
+    nodes.unshift(
+      el(
+        'p',
+        { class: 'empty' },
+        low.length
+          ? 'Biztos találat nincs, csak bizonytalan jelöltek.'
+          : 'Nem találtam kódot. Lehet, hogy most nincs nyilvános kód ehhez az oldalhoz.',
+      ),
+    );
+  }
+  resultsEl.replaceChildren(...nodes);
 }
 
 form.addEventListener('submit', async (ev) => {
@@ -154,10 +181,10 @@ form.addEventListener('submit', async (ev) => {
   if (!site) return;
 
   current?.abort();
+  showLow = false;
   const ctrl = (current = new AbortController());
   const params = new URLSearchParams({ site });
   if (!$('#opt-site').checked) params.set('site_pages', '0');
-  if (!$('#opt-agg').checked) params.set('aggregators', '0');
   if (!$('#opt-web').checked) params.set('web', '0');
   if ($('#opt-fresh').checked) params.set('fresh', '1');
 
@@ -199,7 +226,8 @@ form.addEventListener('submit', async (ev) => {
 
     const ok = sources.filter((s) => s.ok).length;
     statusEl.textContent =
-      `${plan.site.domain}: ${results.length} kódjelölt, ${ok}/${sources.length} forrásból, ` +
+      `${plan.site.domain}: ${results.filter((r) => r.confidence !== 'alacsony').length} kód ` +
+      `(+${results.filter((r) => r.confidence === 'alacsony').length} bizonytalan), ${ok}/${sources.length} forrásból, ` +
       `${((performance.now() - started) / 1000).toFixed(1)} mp${plan.cached ? ' (keresési találatok gyorsítótárból)' : ''}.`;
     renderResults(results, true);
     renderSources(sources);

@@ -22,6 +22,22 @@ export async function braveSearch(query, { apiKey, count = 10, signal } = {}) {
   }));
 }
 
+export async function serperSearch(query, { apiKey, signal } = {}) {
+  const res = await fetch('https://google.serper.dev/search', {
+    method: 'POST',
+    signal,
+    headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
+    body: JSON.stringify({ q: query, gl: 'hu', hl: 'hu', num: 10 }),
+  });
+  if (res.status !== 200) throw new Error(`Serper HTTP ${res.status}`);
+  const data = await res.json();
+  return (data.organic ?? []).map((r) => ({
+    url: r.link,
+    title: stripTags(r.title ?? ''),
+    snippet: stripTags([r.snippet, ...(r.sitelinks ?? []).map((l) => l.title)].filter(Boolean).join(' … ')),
+  }));
+}
+
 export async function duckDuckGoSearch(query, { signal } = {}) {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=hu-hu`;
   const res = await fetchText(url, { signal });
@@ -53,10 +69,14 @@ function stripTags(s) {
 /** A környezeti változók alapján választ szolgáltatót. */
 export function defaultProviders(env = {}) {
   const providers = [];
+  if (env.SERPER_API_KEY) {
+    providers.push({ name: 'serper', search: (q, o) => serperSearch(q, { ...o, apiKey: env.SERPER_API_KEY }) });
+  }
   if (env.BRAVE_API_KEY) {
     providers.push({ name: 'brave', search: (q, o) => braveSearch(q, { ...o, apiKey: env.BRAVE_API_KEY }) });
   }
-  if (env.DISABLE_DUCKDUCKGO !== '1') {
+  // Ha van kulcsos kereső, a (gyakran blokkolt) DuckDuckGo csak lassítana és figyelmeztetést adna.
+  if (!providers.length && env.DISABLE_DUCKDUCKGO !== '1') {
     providers.push({ name: 'duckduckgo', search: duckDuckGoSearch });
   }
   return providers;

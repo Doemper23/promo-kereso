@@ -35,9 +35,9 @@ A Node-szerver (`server.js`) és a Cloudflare Function (`functions/api/[[path]].
 ## Hogyan keres?
 
 1. **Az oldal saját aloldalai**: `/`, `/akciok`, `/kuponok`, `/promo`, `/sale`, `/deals` (bannerek, kódok).
-2. **Kuponoldalak**, amelyek URL-je a domainből képezhető: CouponFollow, RetailMeNot, Dealspotr.
-3. **Webes keresés** négy lekérdezéssel (`<domain> kuponkód`, `<márka> kedvezménykód <év>`, `promo code`,
-   `coupon code`). A találati kivonatokat és a talált oldalakat is feldolgozza.
+2. **Webes keresés** négy lekérdezéssel (`<domain> kuponkód`, `<márka> kedvezménykód <év>`, `<márka> kupon kód`,
+   `<domain> promo code`), magyar találatokkal. A találati kivonatokat és a talált oldalakat is feldolgozza.
+   Szolgáltató: Serper (Google), Brave vagy kulcs nélkül DuckDuckGo, ebben a sorrendben, ami be van állítva.
 
 A kinyerés jelei, erősség szerint csökkenő sorrendben:
 
@@ -46,13 +46,20 @@ A kinyerés jelei, erősség szerint csökkenő sorrendben:
 | `data-*` attribútum | `data-clipboard-text="BF2026"`, `data-code`, `data-coupon` … |
 | JSON-kulcs a forrásban | `"promoCode":"XMAS-30"` |
 | kulcsszó előtte/utána | `Kuponkód: „NYAR20”`, `a WELCOME10 kóddal`, `use code SAVE15` |
-| kulcsszó közelében álló nagybetűs, számot tartalmazó token | `… -20% … BLACK20 …` |
+| kuponszó közelében álló nagybetűs, számot tartalmazó token (csak idegen oldalon) | `… kuponnal … BLACK20 …` |
+
+**Zajszűrés:**
+- A bolt saját oldalán csak kifejezett kuponjel számít, a közelségi szabály nem (akciós címkék, terméknevek miatt).
+- Ha egy kódnak csak közelségi jele van egyetlen forrásból, nem jelenik meg.
+- A „termékkód:”, „rendelési kód:”, „product code:”, „tracking code:” stb. utáni token nem kupon.
+- A típusnév-jellegű tokenek (RTX4070, S24, A55, 5G) közelségi jelnél kiesnek.
+- Stoplista szűri a gyakori szavakat, a márkanevet, az évszámokat, az árakat és a hash-eket.
+- Az alacsony bizonyosságú találatok alapból rejtve vannak, egy gombbal előhozhatók.
 
 **Pontozás:** a legerősebb forrás teljes súllyal számít, minden további független forrás csökkenő súllyal.
 Plusz pont jár, ha a kód a bolt saját oldalán szerepel, ha a környezete említi a boltot, vagy ha kedvezmény
 (`-20%`, `2 000 Ft`, `ingyenes szállítás`) áll mellette. Mínusz pont jár a lejárt dátumért. Idegen oldalak kódjai csak
-akkor számítanak, ha az oldal említi a boltot. Stoplista szűri a gyakori szavakat, a márkanevet, az évszámokat, az árakat
-és a hash-eket.
+akkor számítanak, ha az oldal említi a boltot.
 
 ## Beállítások (környezeti változók)
 
@@ -61,8 +68,9 @@ Cloudflare-en a Pages-projekt beállításai között (Settings → Variables an
 | változó | jelentés |
 |---|---|
 | `SIGNING_SECRET` | **Élesben kötelező** (titok). Ezzel készül a `/api/fetch` aláírása. Helyben véletlen kulcs készül helyette. |
-| `BRAVE_API_KEY` | Brave Search API-kulcs (titok). **Erősen ajánlott**, lásd lent. |
-| `DISABLE_DUCKDUCKGO` | `1` esetén kikapcsolja a kulcs nélküli DuckDuckGo-keresést |
+| `SERPER_API_KEY` | Serper.dev API-kulcs (titok), Google-találatok. **Erősen ajánlott**, lásd lent. |
+| `BRAVE_API_KEY` | Brave Search API-kulcs (titok), a Serper alternatívája. |
+| `DISABLE_DUCKDUCKGO` | `1` esetén kikapcsolja a kulcs nélküli DuckDuckGo-keresést (kulcsos kereső mellett eleve ki van kapcsolva) |
 | `MAX_PAGES` | legfeljebb ennyi külső oldal keresésenként (alapérték: 18) |
 | `RATE_PER_MIN` | új (nem gyorsítótárazott) keresés IP-címenként percenként, példányonként (alapérték: 10) |
 | `ALLOW_PRIVATE_HOSTS` | csak teszteléshez: engedi a belső címeket |
@@ -70,9 +78,12 @@ Cloudflare-en a Pages-projekt beállításai között (Settings → Variables an
 
 ### Miért kell API-kulcs?
 
-Kulcs nélkül a webes keresés a DuckDuckGo HTML-felületét olvassa. Ezt automatizált forgalomnál gyakran blokkolják,
-ilyenkor a keresés csak az 1–2. pont forrásaira támaszkodik, és ezt a felület figyelmeztetésben jelzi. A Brave Search API
-stabil. Az árazását és az ingyenes keretét a beállítás előtt ellenőrizd a Brave oldalán, mert ez változhat.
+Kulcs nélkül a webes keresés a DuckDuckGo HTML-felületét olvassa. Ezt automatizált forgalomnál (főleg Cloudflare-ről)
+gyakran blokkolják. Ilyenkor csak a bolt saját oldalai maradnak, és ezt a felület figyelmeztetésben jelzi. A Serper
+(Google-találatok, `gl=hu`) a magyar kuponoldalakat is jól lefedi. Egy keresés 4 lekérdezés.
+
+Kulcs beállítása Cloudflare-en: Workers & Pages → `promo-kereso` → Settings → Variables and Secrets → Add →
+Type: *Secret*, név: `SERPER_API_KEY`. Ezután új élesítés kell: push, vagy Deployments → Retry deployment.
 
 ## Biztonság
 
@@ -90,8 +101,8 @@ stabil. Az árazását és az ingyenes keretét a beállítás előtt ellenőriz
 - A kódok érvényességét a program nem ellenőrzi (ehhez a bolt pénztárát kellene végigjárni). A bizonyossági szint
   becslés.
 - JavaScripttel betöltött tartalmat nem lát (nincs fej nélküli böngésző).
-- A nagy kuponoldalak egy része (pl. a RetailMeNot) botvédelmet használ, ezért ezek a források gyakran hibával térnek
-  vissza. Ez várható viselkedés, nem állítja le a keresést.
+- Egyes kuponoldalak botvédelmet használnak, ezért a letöltésük hibával térhet vissza. Ez várható viselkedés, nem
+  állítja le a keresést.
 
 ## Fájlok
 
@@ -105,7 +116,7 @@ public/              frontend (statikus, Cloudflare Pages kimeneti mappa)
 src/                 szerveroldal (Node és Cloudflare Workers is)
   api.js             /api/plan, /api/fetch, aláírás, gyorsítótár, rate limit
   plan.js            webes keresés, az átnézendő oldalak listája
-  search.js          Brave API és DuckDuckGo HTML kereső
+  search.js          Serper, Brave és DuckDuckGo kereső
   net.js             biztonságos letöltés (SSRF, átirányítás, korlátok)
   engine.js          teljes keresés egy hívásban (tesztekhez)
 functions/api/       Cloudflare Pages Function → src/api.js

@@ -94,10 +94,9 @@ async function handlePlan(request, url, env, ctx) {
   }
   const opts = {
     includeSite: url.searchParams.get('site_pages') !== '0',
-    includeAggregators: url.searchParams.get('aggregators') !== '0',
     includeSearch: url.searchParams.get('web') !== '0',
   };
-  const cacheKey = `https://cache.promo-kereso/plan/${site.domain}/${+opts.includeSite}${+opts.includeAggregators}${+opts.includeSearch}`;
+  const cacheKey = `https://cache.promo-kereso/plan/${site.domain}/${+opts.includeSite}${+opts.includeSearch}`;
   const fresh = url.searchParams.get('fresh') === '1';
 
   let plan = fresh ? null : await cacheGet(cacheKey);

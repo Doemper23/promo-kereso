@@ -46,8 +46,10 @@ export async function runPlan(plan, opts) {
             // Idegen oldalon csak akkor számítanak a kódok, ha az oldal említi a boltot.
             const relevant = t.kind === 'site' || mentions(text.slice(0, 200_000), site);
             if (!relevant) src.note = 'nem említi az oldalt';
-            for (const c of candidates) hits.push({ ...c, kind: t.kind, url: res.url, relevant });
-            src.found = candidates.length;
+            // A bolt saját oldalán (akciós címkék, terméknevek) a puszta közelség túl sok zajt ad.
+            const kept = t.kind === 'site' ? candidates.filter((c) => c.evidence !== 'nearby') : candidates;
+            for (const c of kept) hits.push({ ...c, kind: t.kind, url: res.url, relevant });
+            src.found = kept.length;
           }
         } catch (e) {
           src.error = e?.message || String(e);
@@ -68,7 +70,8 @@ export function score(hits, site, today = new Date().toISOString().slice(0, 10))
   for (const h of hits) {
     if (!h.relevant) continue;
     const key = h.code.toUpperCase();
-    const e = byCode.get(key) ?? { variants: new Map(), perSource: new Map(), contexts: [], kinds: new Set() };
+    const e = byCode.get(key) ?? { variants: new Map(), perSource: new Map(), contexts: [], kinds: new Set(), strong: false };
+    if (h.evidence !== 'nearby') e.strong = true;
     e.variants.set(h.code, (e.variants.get(h.code) ?? 0) + 1);
     const w = WEIGHT[h.evidence] + KIND_BONUS[h.kind] + (mentions(h.context, site) ? 1 : 0);
     e.perSource.set(h.url, Math.max(e.perSource.get(h.url) ?? 0, w));
@@ -81,6 +84,8 @@ export function score(hits, site, today = new Date().toISOString().slice(0, 10))
 
   const results = [];
   for (const [, e] of byCode) {
+    // Csak közelségi jel egyetlen forrásból: valószínűleg zaj.
+    if (!e.strong && e.perSource.size < 2) continue;
     const code = [...e.variants.entries()].sort((a, b) => b[1] - a[1])[0][0];
     const weights = [...e.perSource.values()].sort((a, b) => b - a);
     // A legerősebb forrás teljes súllyal, a további független források csökkenő súllyal.
