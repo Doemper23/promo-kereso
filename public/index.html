@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Promó-kereső</title>
+  <meta name="description" content="Kuponkódok és kedvezménykódok gyűjtése egy webáruházhoz a netről." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏷️</text></svg>" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1>Promó-kereső</h1>
+      <p class="lead">Add meg a webáruház címét, és összegyűjtöm a neten található kupon- és kedvezménykódokat.</p>
+    </header>
+
+    <form id="form" autocomplete="off">
+      <div class="row">
+        <input id="site" name="site" type="text" inputmode="url" placeholder="pl. notino.hu vagy https://www.pelda.hu" required />
+        <button id="go" type="submit">Keresés</button>
+      </div>
+      <details class="opts">
+        <summary>Beállítások</summary>
+        <label><input type="checkbox" id="opt-site" checked /> Az oldal saját akciós aloldalai</label>
+        <label><input type="checkbox" id="opt-agg" checked /> Kuponoldalak (CouponFollow, RetailMeNot, Dealspotr)</label>
+        <label><input type="checkbox" id="opt-web" checked /> Webes keresés</label>
+        <label><input type="checkbox" id="opt-fresh" /> Gyorsítótár mellőzése</label>
+      </details>
+      <div id="recent" class="recent" hidden></div>
+    </form>
+
+    <section id="status" class="status" hidden></section>
+    <section id="warnings" class="warnings" hidden></section>
+    <section id="results" class="results"></section>
+
+    <details id="sources" class="sources" hidden>
+      <summary>Átnézett források</summary>
+      <ul id="source-list"></ul>
+    </details>
+
+    <footer>
+      A kódokat automatikusan gyűjtjük, nem ellenőrizzük. Lejárt vagy személyre szóló kód is lehet köztük. Hogy érvényes-e,
+      a pénztárban derül ki.
+    </footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
